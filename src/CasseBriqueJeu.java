@@ -1,36 +1,33 @@
 import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.Graphics;
+import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
-import java.awt.event.KeyListener;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import javax.swing.JFrame;
 import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 
 public class CasseBriqueJeu extends JFrame {
-    private Balle balle;
-    private Barre barre;
-    private ArrayList<Brique> briques;
-    private boolean victoire = false;
-    private void gestionBalleHorsLimite() {
-        if (balle.getY() >= getHeight()) {
-            // La balle est en bas de la fenêtre, réinitialiser sa position au-dessus de la raquette
-            balle.setX(barre.getX() + barre.getWidth() / 2 - balle.getWidth() / 2);
-            balle.setY(barre.getY() - balle.getHeight());
-        }
-    }
+    /** Dimensions de la zone de jeu (intérieur de la fenêtre). */
+    public static final int LARGEUR = 500;
+    public static final int HAUTEUR = 500;
+    private static final int DELAI_MS = 10; // ~100 images/s
 
+    private final Balle balle = new Balle(250, 400, 20, 20);
+    private final Barre barre = new Barre(200, 450, 100, 20);
+    private final List<Brique> briques = new ArrayList<>();
+    private final JPanel panel;
+    private final Timer boucle;
+    private boolean victoire = false;
 
     public CasseBriqueJeu() {
-        balle = new Balle(250, 400, 20, 20);
-        barre = new Barre(200, 450, 100, 20);
         initialiserBriques();
 
-        setTitle("Casse-Briques");
-        setSize(500, 500);
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-
-        JPanel panel = new JPanel() {
+        panel = new JPanel() {
             @Override
             protected void paintComponent(Graphics g) {
                 super.paintComponent(g);
@@ -39,114 +36,102 @@ public class CasseBriqueJeu extends JFrame {
                 for (Brique brique : briques) {
                     brique.paint(g);
                 }
-
-                afficherVictoire(g);
+                if (victoire) {
+                    g.setColor(Color.BLACK);
+                    g.drawString("Victoire!", 220, 250);
+                }
             }
-
         };
-
-
-        panel.addKeyListener(new KeyListener() {
-
-            @Override
-            public void keyTyped(KeyEvent e) {}
-
+        panel.setPreferredSize(new Dimension(LARGEUR, HAUTEUR));
+        panel.setFocusable(true);
+        panel.addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
                 barre.gererDeplacement(e.getKeyCode());
             }
-
-            @Override
-            public void keyReleased(KeyEvent e) {
-                barre.arreterDeplacement(e.getKeyCode());
-            }
         });
 
-        panel.setFocusable(true);
+        setTitle("Casse-Briques");
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setResizable(false);
         add(panel);
+        pack();
+        setLocationRelativeTo(null);
+
+        // Le Timer Swing s'exécute sur le thread graphique : pas d'accès concurrent
+        // à la liste des briques entre la logique du jeu et l'affichage.
+        boucle = new Timer(DELAI_MS, e -> tick());
+    }
+
+    private void tick() {
+        balle.deplacer();
+        gestionCollisionBarre();
+        gestionCollisionBrique();
         gestionBalleHorsLimite();
-
-
-        new Thread(() -> {
-            while (!victoire) {
-                balle.deplacer();
-                barre.deplacer();
-                gestionCollisionBarre();
-                gestionCollisionBrique();
-                gestionBalleHorsLimite(); // Ajouter cette gestion
-                repaint();
-
-                try {
-                    Thread.sleep(10);
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                }
-
-                // Vérifier la victoire après la gestion des collisions
-                if (victoire) {
-                    break;
-                }
-            }
-        }).start();
+        if (briques.isEmpty()) {
+            victoire = true;
+            boucle.stop();
+        }
+        panel.repaint();
     }
 
     private void initialiserBriques() {
-        briques = new ArrayList<>();
-
         int nombreDeBriques = 10;
         int nombreDeLignes = 4;
         int espaceEntreBriques = 5;
         int espaceEntreLignes = 10;
-        int largeurBrique = (500 - (nombreDeBriques - 1) * espaceEntreBriques) / nombreDeBriques;
+        int largeurBrique = (LARGEUR - (nombreDeBriques - 1) * espaceEntreBriques) / nombreDeBriques;
         int hauteurBrique = 15;
 
-        // Ajouter les lignes de briques
+        // Ligne du bas la plus dure (4 coups), ligne du haut la plus fragile (1 coup)
         for (int j = 0; j < nombreDeLignes; j++) {
+            int yBrique = (nombreDeLignes - j) * (hauteurBrique + espaceEntreBriques + espaceEntreLignes);
             for (int i = 0; i < nombreDeBriques; i++) {
                 int xBrique = i * (largeurBrique + espaceEntreBriques);
-                int yBrique = (nombreDeLignes - j) * (hauteurBrique + espaceEntreBriques + espaceEntreLignes); // Inverser l'ordre de dureté
-                Brique brique = new Brique(xBrique, yBrique, largeurBrique, hauteurBrique, nombreDeLignes - j);
-                briques.add(brique);
+                briques.add(new Brique(xBrique, yBrique, largeurBrique, hauteurBrique, nombreDeLignes - j));
             }
         }
     }
 
     private void gestionCollisionBarre() {
-        if (balle.collisionAvecBarre(barre)) {
+        // Ne rebondir que si la balle descend, sinon elle reste « collée » dans la barre
+        if (balle.descend() && balle.collision(barre)) {
             balle.inverserAngle();
         }
     }
 
     private void gestionCollisionBrique() {
-        Iterator<Brique> iterator = briques.iterator();
-        while (iterator.hasNext()) {
-            Brique brique = iterator.next();
-            if (brique.isVisible() && balle.collisionAvecBrique(brique)) {
-                brique.reduireDurete();
-
-                if (!brique.estIntacte()) {
-                    iterator.remove();
+        boolean touche = false;
+        Iterator<Brique> it = briques.iterator();
+        while (it.hasNext()) {
+            Brique brique = it.next();
+            if (balle.collision(brique)) {
+                touche = true;
+                if (brique.toucher()) {
+                    it.remove();
                 }
-
-                balle.inverserAngle();
             }
         }
-
-        // Vérifier si toutes les briques ont été détruites
-        if (briques.isEmpty()) {
-            victoire = true;
+        // Un seul rebond même si deux briques sont touchées en même temps
+        if (touche) {
+            balle.inverserAngle();
         }
     }
 
-    private void afficherVictoire(Graphics g) {
-        if (victoire) {
-            g.setColor(Color.BLACK);
-            g.drawString("Victoire!", 220, 250);
+    private void gestionBalleHorsLimite() {
+        if (balle.getY() >= HAUTEUR) {
+            // Balle perdue : la replacer au-dessus de la barre
+            balle.setX(barre.getX() + barre.getWidth() / 2 - balle.getWidth() / 2);
+            balle.setY(barre.getY() - balle.getHeight());
         }
+    }
+
+    public void demarrer() {
+        setVisible(true);
+        boucle.start();
     }
 
     public static void main(String[] args) {
-        CasseBriqueJeu jeu = new CasseBriqueJeu();
-        jeu.setVisible(true);
+        SwingUtilities.invokeLater(() -> new CasseBriqueJeu().demarrer());
     }
 }
